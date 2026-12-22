@@ -12,7 +12,8 @@ if "--selftest" in sys.argv:
     from streamlit.testing.v1 import AppTest
     app = AppTest.from_file(script, default_timeout=120).run()
     app.sidebar.radio[0].set_value("Scan my live machine").run()
-    print([(m.label, m.value) for m in app.metric], [w.value for w in app.warning], [e.message for e in app.exception])
+    # ascii(): the Windows console cannot print the risk emoji
+    print(ascii([(m.label, m.value) for m in app.metric]), [w.value for w in app.warning], [e.message for e in app.exception])
     sys.exit(bool(app.exception) or len(app.metric) != 4)
 
 sys.argv = ["streamlit", "run", script, "--global.developmentMode=false", "--server.address=localhost",
