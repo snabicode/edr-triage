@@ -22,7 +22,14 @@ Built-in tools watched: powershell, pwsh, cmd, wscript, cscript, mshta, rundll32
 
 Host risk: **CRITICAL** is a High finding with an internet connection, then **HIGH**, **MEDIUM** and **LOW** (nothing found).
 
-## Run
+## Download (Windows)
+
+[Download EDR-Triage.exe](https://github.com/snabicode/edr-triage/releases/latest/download/EDR-Triage.exe) and double-click it.
+A black window opens, then the app appears in your browser. Close the black window to quit.
+The app is not code-signed, so Windows may warn you ("More info", then "Run anyway").
+Right-click and "Run as administrator" to see more during a live scan.
+
+## Run from source
 
 ```bash
 pip install -r requirements.txt

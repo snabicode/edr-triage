@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 .venv/
 triage_report*.md
+build/
+dist/
+*.spec

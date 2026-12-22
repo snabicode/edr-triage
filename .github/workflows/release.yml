@@ -1,0 +1,25 @@
+name: Build Windows app
+on:
+  push:
+    branches: [main]
+    paths: [EDR_app.py, launcher.py, requirements.txt, .github/workflows/release.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt pyinstaller
+      - run: python test_app.py
+      - run: >
+          pyinstaller --onefile --name EDR-Triage --add-data "EDR_app.py;."
+          --collect-all streamlit --collect-all plotly launcher.py
+      - run: ./dist/EDR-Triage.exe --selftest
+      - run: gh release create "v1.0.${{ github.run_number }}" dist/EDR-Triage.exe --title "EDR Triage v1.0.${{ github.run_number }}" --notes "Download EDR-Triage.exe and double-click it."
+        env:
+          GH_TOKEN: ${{ github.token }}
