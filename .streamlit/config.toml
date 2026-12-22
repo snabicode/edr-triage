@@ -1,0 +1,6 @@
+[theme]
+base = "dark"
+[server]
+address = "localhost"
+[browser]
+gatherUsageStats = false
