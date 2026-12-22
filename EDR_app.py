@@ -11,7 +11,6 @@ import psutil
 import streamlit as st
 
 OFFICE = {"winword.exe", "excel.exe", "powerpnt.exe", "outlook.exe"}
-SHELLS = {"powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe", "mshta.exe"}
 LOLBINS = {
     "powershell.exe": "T1059.001", "pwsh.exe": "T1059.001", "cmd.exe": "T1059.003",
     "wscript.exe": "T1059.005", "cscript.exe": "T1059.005", "mshta.exe": "T1218.005",
@@ -26,10 +25,10 @@ MITRE = {
     "T1204.002": "User Execution: Malicious File", "T1218.005": "Mshta",
     "T1218.010": "Regsvr32", "T1218.011": "Rundll32",
 }
-BAD_ARGS = re.compile(r"\s-e(nc\w*|c)?\s+[A-Za-z0-9+/=]{16,}|downloadstring|downloadfile|\biex\b|invoke-expression|"
-                      r"frombase64|-w(indowstyle)?\s+hidden|urlcache|-decode|/transfer|https?://|/create", re.I)
-ENCODED = re.compile(r"\s-e(nc\w*|c)?\s+[A-Za-z0-9+/=]{16,}|frombase64", re.I)
-TEMP = re.compile(r"[\\/](temp|tmp|appdata)[\\/]", re.I)
+BAD_ARGS = re.compile(r"downloadstring|downloadfile|\biex\b|invoke-expression|-w(indowstyle)?\s+hidden|urlcache|-decode|"
+                      r"/transfer|https?://|/create|javascript:|vbscript:|process\s+call\s+create", re.I)
+ENCODED = re.compile(r"""\s[-/]e(c|n\w*)?\s+["']?[A-Za-z0-9+/=]{16,}|frombase64""", re.I)
+TEMP = re.compile(r"[\\/](temp|tmp|appdata)[\\/]|%(temp|tmp|appdata|localappdata)%", re.I)
 
 
 def is_external(ip):
@@ -86,19 +85,21 @@ def analyze(procs):
         name, pname = p["name"].lower(), (p["parent"] or {}).get("name", "").lower()
         external = [f"{ip}:{port}" for ip, port in p["conns"] if is_external(ip)]
         hits, high = {}, False
-        if name in SHELLS and pname in OFFICE:
-            hits.update({"T1204.002": f"{pname} spawned {name}", LOLBINS[name]: "Shell from Office"})
+        if name in LOLBINS and pname in OFFICE:
+            hits.update({"T1204.002": f"{pname} spawned {name}", LOLBINS[name]: "Started by Office"})
             high = True
-        if name in LOLBINS and (BAD_ARGS.search(p["cmd"]) or external or TEMP.search(p["path"])):
+        encoded = name in ("powershell.exe", "pwsh.exe") and ENCODED.search(p["cmd"])
+        if name in LOLBINS and (encoded or external or BAD_ARGS.search(p["cmd"]) or TEMP.search(f'{p["path"]} {p["cmd"]}')):
             hits.setdefault(LOLBINS[name], "Suspicious LOLBin use")
-        if ENCODED.search(p["cmd"]):
+        if encoded:
             hits["T1027"] = "Encoded command"
             high = True
         if TEMP.search(p["path"]):
             hits["T1036"] = "Runs from Temp/AppData"
         if hits and external:
+            # normal apps (Teams, Slack) live in AppData and go online, so that pair alone stays Medium
+            high = high or set(hits) != {"T1036"} or "\\temp\\" in p["path"].lower()
             hits["T1071"] = "External connection"
-            high = True
         if hits:
             findings.append({"severity": "High" if high else "Medium", "pid": p["pid"], "process": p["name"],
                              "parent": pname, "reasons": "; ".join(hits.values()), "mitre": ", ".join(hits),

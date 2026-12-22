@@ -10,6 +10,27 @@ assert "T1204.002" in report(snap, findings, chains, external, risk)
 assert analyze(simulated()["procs"][:5])[3] == "LOW"
 assert analyze(scan_live()["procs"])
 
+
+def rate(name, cmd="", path="", conns=(), parent="explorer.exe"):
+    base = {"ppid": 0, "path": "", "cmd": "", "conns": []}
+    procs = [{**base, "pid": 1, "name": parent, "start": 1},
+             {"pid": 2, "ppid": 1, "name": name, "cmd": cmd, "path": path, "conns": list(conns), "start": 2}]
+    return analyze(procs)[3]
+
+
+web = [("8.8.8.8", 443)]
+assert rate("Teams.exe", path=r"C:\Users\a\AppData\Local\Teams\Teams.exe", conns=web) == "MEDIUM"
+assert rate("x.exe", path=r"C:\Users\a\AppData\Local\Temp\x.exe", conns=web) == "CRITICAL"
+assert rate("grep", "grep -e ConnectionTimeoutError app.log") == "LOW"
+assert rate("rundll32.exe", r"rundll32.exe C:\Users\a\AppData\Local\Temp\x.dll,Run") == "MEDIUM"
+assert rate("wscript.exe", r"wscript.exe %APPDATA%\x.js") == "MEDIUM"
+assert rate("mshta.exe", "mshta.exe javascript:close()") == "MEDIUM"
+assert rate("wmic.exe", 'wmic process call create "calc.exe"') == "MEDIUM"
+for flag in ("/enc", "-e", "-EncodedCommand"):
+    assert rate("powershell.exe", f"powershell {flag} SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoA") == "HIGH"
+assert rate("rundll32.exe", "rundll32.exe", parent="winword.exe") == "HIGH"
+assert rate("rundll32.exe", "rundll32.exe shell32.dll,Control_RunDLL") == "LOW"
+
 app = AppTest.from_file("EDR_app.py", default_timeout=60).run()
 assert not app.exception and app.metric[3].value.endswith("CRITICAL")
 app.sidebar.radio[1].set_value("Sunburst").run()
