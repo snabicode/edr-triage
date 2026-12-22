@@ -1,3 +1,6 @@
+from unittest.mock import patch
+
+import psutil
 from streamlit.testing.v1 import AppTest
 
 from EDR_app import analyze, report, simulated, scan_live
@@ -5,7 +8,7 @@ from EDR_app import analyze, report, simulated, scan_live
 snap = simulated()
 findings, chains, external, risk = analyze(snap["procs"])
 assert {f["process"] for f in findings} == {"powershell.exe", "certutil.exe", "updater.exe", "schtasks.exe"}
-assert (chains, external, risk) == (4, 4, "CRITICAL")
+assert (chains, external, risk) == (1, 4, "CRITICAL")
 assert "T1204.002" in report(snap, findings, chains, external, risk)
 assert analyze(simulated()["procs"][:5])[3] == "LOW"
 assert analyze(scan_live()["procs"])
@@ -37,4 +40,14 @@ app.sidebar.radio[1].set_value("Sunburst").run()
 assert not app.exception
 app.sidebar.radio[0].set_value("Scan my live machine").run()
 assert not app.exception
+evil = "x\n```\n![a](http://evil.test/p.png)"
+text = report(snap, [{**findings[0], "cmdline": evil}], 1, 0, "HIGH")
+assert [n for n in text.splitlines() if n.startswith("```")] == ["```text", "```"]
+assert not any(n.startswith("![") for n in text.splitlines())
+assert snap["time"] in text
+
+with patch("psutil.net_connections", side_effect=psutil.AccessDenied()), patch("sys.platform", "darwin"):
+    blind = scan_live()
+assert blind["no_net"] and "made for Windows" in blind["note"]
+assert "External connections: n/a" in report(blind, *analyze(blind["procs"]))
 print("all checks passed")

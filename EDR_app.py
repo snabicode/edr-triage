@@ -3,6 +3,7 @@ import html
 import ipaddress
 import re
 import socket
+import sys
 from datetime import datetime, timezone
 
 import pandas as pd
@@ -37,20 +38,31 @@ def is_external(ip):
     return addr.is_global or ip.startswith("203.0.113.")
 
 
+def now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
 def scan_live():
-    procs, remotes, note = [], {}, ""
+    procs, remotes, notes, blind, no_net, when = [], {}, [], 0, False, now()
     try:
         for c in psutil.net_connections("inet"):
             if c.raddr and c.pid:
                 remotes.setdefault(c.pid, []).append((c.raddr.ip, c.raddr.port))
     except psutil.AccessDenied:
-        note = "Network connections need admin/root on this OS, so none are shown."
+        no_net = True
+        notes.append("Network connections need admin/root on this OS, so none are shown.")
     for p in psutil.process_iter(["pid", "ppid", "name", "exe", "cmdline", "username", "create_time"]):
         i = p.info
+        blind += i["exe"] is None or i["cmdline"] is None
         procs.append({"pid": i["pid"], "ppid": i["ppid"], "name": i["name"] or "?", "path": i["exe"] or "",
                       "cmd": " ".join(i["cmdline"] or []), "user": i["username"] or "?",
                       "start": i["create_time"] or 0, "conns": remotes.get(i["pid"], [])})
-    return {"host": socket.gethostname(), "source": "Live scan", "procs": procs, "note": note}
+    if blind:
+        notes.append(f"Details of {blind} processes are hidden, so attacks there are missed. Run as admin/root.")
+    if sys.platform != "win32":
+        notes.append("Detection rules are made for Windows. A LOW rating on this OS means very little.")
+    return {"host": socket.gethostname(), "source": "Live scan", "procs": procs, "note": " ".join(notes),
+            "no_net": no_net, "time": when}
 
 
 def simulated():
@@ -71,7 +83,7 @@ def simulated():
     ]
     keys = ("pid", "ppid", "name", "path", "cmd", "conns")
     procs = [dict(zip(keys, r), user=r"CORP\jdoe", start=n) for n, r in enumerate(rows)]
-    return {"host": "WIN-FIN-07", "source": "Simulated attack", "procs": procs, "note": ""}
+    return {"host": "WIN-FIN-07", "source": "Simulated attack", "procs": procs, "note": "", "no_net": False, "time": now()}
 
 
 def analyze(procs):
@@ -106,8 +118,15 @@ def analyze(procs):
                              "remote": ", ".join(external), "path": p["path"], "cmdline": p["cmd"]})
     findings.sort(key=lambda f: (f["severity"] != "High", f["pid"]))
     flagged = {f["pid"] for f in findings}
-    chains = sum(1 for p in procs if p["pid"] in flagged and p["parent"]
-                 and (p["parent"]["pid"] in flagged or p["parent"]["name"].lower() in OFFICE))
+    starts = set()
+    for p in procs:
+        if p["pid"] in flagged and p["parent"] and (p["parent"]["pid"] in flagged or p["parent"]["name"].lower() in OFFICE):
+            seen = {p["pid"]}
+            while p["parent"] and p["parent"]["pid"] in flagged - seen:
+                p = p["parent"]
+                seen.add(p["pid"])
+            starts.add(p["pid"])
+    chains = len(starts)
     external = sum(is_external(ip) for p in procs for ip, _ in p["conns"])
     high = [f for f in findings if f["severity"] == "High"]
     risk = "CRITICAL" if any(f["remote"] for f in high) else "HIGH" if high else "MEDIUM" if findings else "LOW"
@@ -127,20 +146,18 @@ def tree_chart(procs, findings, kind):
 
 
 def report(snap, findings, chains, external, risk):
-    def cell(v):
-        return html.escape(str(v), quote=False).replace("|", "\\|").replace("`", "'").replace("\n", " ").replace("\r", " ")
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    lines = [f"# Host Triage Report: {cell(snap['host'])}", "", f"- Generated: {now}", f"- Source: {snap['source']}",
-             f"- Risk: **{risk}**", f"- Processes: {len(snap['procs'])}", f"- Suspicious chains: {chains}",
-             f"- External connections: {external}", "", "## Findings", ""]
-    if not findings:
-        lines.append("No detections.")
-    else:
-        cols = list(findings[0])
-        lines += ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
-        lines += ["| " + " | ".join(cell(f[c]) for c in cols) + " |" for f in findings]
-        ids = sorted({t for f in findings for t in f["mitre"].split(", ")})
-        lines += ["", "## MITRE ATT&CK", ""] + [f"- {t}: {MITRE[t]}" for t in ids]
+    def line(v):
+        return " ".join(str(v).splitlines())  # one line each, so process text cannot close the code block
+    lines = [f"# Host Triage Report: {re.sub(r'[^A-Za-z0-9_.-]', '_', snap['host'])}", "", f"- Scanned: {snap['time']}",
+             f"- Source: {snap['source']}", f"- Risk: **{risk}**", f"- Processes: {len(snap['procs'])}",
+             f"- Suspicious chains: {chains}", f"- External connections: {'n/a' if snap['no_net'] else external}"]
+    if snap["note"]:
+        lines.append(f"- Warning: {snap['note']}")
+    lines += ["", "## Findings", ""]
+    for f in findings:
+        lines += ["```text"] + [f"{k}: {line(v)}" for k, v in f.items()] + ["```", ""]
+    ids = sorted({t for f in findings for t in f["mitre"].split(", ")})
+    lines += ["## MITRE ATT&CK", ""] + [f"- {t}: {MITRE[t]}" for t in ids] if findings else ["No detections."]
     return "\n".join(lines) + "\n"
 
 
@@ -161,7 +178,7 @@ def main():
         st.warning(snap["note"])
     icon = {"CRITICAL": "🔴", "HIGH": "🟠", "MEDIUM": "🟡", "LOW": "🟢"}[risk]
     values = [("Total processes", len(snap["procs"])), ("Suspicious chains", chains),
-              ("External connections", external), ("Host risk", f"{icon} {risk}")]
+              ("External connections", "n/a" if snap["no_net"] else external), ("Host risk", f"{icon} {risk}")]
     for col, (label, value) in zip(st.columns(4), values):
         col.metric(label, value, border=True)
     st.subheader("Process relationships")
